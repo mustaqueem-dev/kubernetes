@@ -1,12 +1,23 @@
+import { NoopTodoCache, TodoCache } from '../cache/todo-cache';
 import { TodoRepository } from '../repositories/todo.repository';
 import { CreateTodoInput, Todo, UpdateTodoInput } from '../types/todo';
 import { NotFoundError } from '../utils/app-error';
 
 export class TodoService {
-  constructor(private readonly repository: TodoRepository) {}
+  constructor(
+    private readonly repository: TodoRepository,
+    private readonly cache: TodoCache = new NoopTodoCache()
+  ) {}
 
   async listTodos(): Promise<Todo[]> {
-    return this.repository.findAll();
+    const cached = await this.cache.getList();
+    if (cached !== null) {
+      return cached;
+    }
+
+    const todos = await this.repository.findAll();
+    await this.cache.setList(todos);
+    return todos;
   }
 
   async getTodoById(id: string): Promise<Todo> {
@@ -18,7 +29,9 @@ export class TodoService {
   }
 
   async createTodo(input: CreateTodoInput): Promise<Todo> {
-    return this.repository.create(input);
+    const created = await this.repository.create(input);
+    await this.cache.invalidateList();
+    return created;
   }
 
   async updateTodo(id: string, input: UpdateTodoInput): Promise<Todo> {
@@ -26,6 +39,7 @@ export class TodoService {
     if (!updated) {
       throw new NotFoundError(`Todo with id '${id}' not found`);
     }
+    await this.cache.invalidateList();
     return updated;
   }
 
@@ -34,5 +48,6 @@ export class TodoService {
     if (!deleted) {
       throw new NotFoundError(`Todo with id '${id}' not found`);
     }
+    await this.cache.invalidateList();
   }
 }

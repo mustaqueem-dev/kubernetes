@@ -71,6 +71,9 @@ export class PostgresTodoRepository implements TodoRepository {
   }
 
   async update(id: string, data: UpdateTodoInput): Promise<Todo | null> {
+    if (!UUID_REGEX.test(id)) {
+      return null;
+    }
     const setClauses: string[] = [];
     const values: unknown[] = [];
     let paramIndex = 1;
@@ -110,6 +113,9 @@ export class PostgresTodoRepository implements TodoRepository {
   }
 
   async delete(id: string): Promise<boolean> {
+    if (!UUID_REGEX.test(id)) {
+      return false;
+    }
     const result = await this.pool.query('DELETE FROM todos WHERE id = $1', [id]);
     return (result.rowCount ?? 0) > 0;
   }

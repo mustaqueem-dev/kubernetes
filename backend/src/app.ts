@@ -1,12 +1,13 @@
 import cors from 'cors';
 import express, { Express } from 'express';
+import { NoopTodoCache, TodoCache } from './cache/todo-cache';
 import { env } from './config/env';
 import { HealthController } from './controllers/health.controller';
 import { TodoController } from './controllers/todo.controller';
 import { errorHandler } from './middleware/error-handler';
 import { notFoundHandler } from './middleware/not-found';
 import { requestLogger } from './middleware/request-logger';
-import { JsonFileTodoRepository } from './repositories/json-file-todo.repository';
+import { InMemoryTodoRepository } from './repositories/in-memory-todo.repository';
 import { TodoRepository } from './repositories/todo.repository';
 import { createHealthRouter } from './routes/health.routes';
 import { createTodoRouter } from './routes/todo.routes';
@@ -15,6 +16,7 @@ import { TodoService } from './services/todo.service';
 
 export interface AppDependencies {
   todoRepository?: TodoRepository;
+  todoCache?: TodoCache;
   healthService?: HealthService;
   markStarted?: boolean;
 }
@@ -23,22 +25,23 @@ export interface AppContext {
   app: Express;
   healthService: HealthService;
   todoRepository: TodoRepository;
+  todoCache: TodoCache;
 }
 
 export function createApp(deps: AppDependencies = {}): AppContext {
   const app = express();
-  const todoRepository =
-    deps.todoRepository ?? new JsonFileTodoRepository(env.DATA_FILE_PATH);
+  const todoRepository = deps.todoRepository ?? new InMemoryTodoRepository();
+  const todoCache = deps.todoCache ?? new NoopTodoCache();
   const healthService = deps.healthService ?? new HealthService();
 
-  // Register repository readiness check so future database health integrates seamlessly
-  healthService.registerCheck('repository', () => todoRepository.ping());
+  // Readiness depends on PostgreSQL (or configured repository), while liveness stays independent
+  healthService.registerCheck('postgres', () => todoRepository.ping());
 
   if (deps.markStarted !== false) {
     healthService.markStarted();
   }
 
-  const todoService = new TodoService(todoRepository);
+  const todoService = new TodoService(todoRepository, todoCache);
   const todoController = new TodoController(todoService);
   const healthController = new HealthController(healthService);
 
@@ -57,5 +60,5 @@ export function createApp(deps: AppDependencies = {}): AppContext {
   app.use(notFoundHandler);
   app.use(errorHandler);
 
-  return { app, healthService, todoRepository };
+  return { app, healthService, todoRepository, todoCache };
 }

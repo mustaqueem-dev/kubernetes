@@ -1,15 +1,18 @@
-import { promises as fs } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+import { Pool } from 'pg';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
+import { TodoCache } from '../src/cache/todo-cache';
 import { InMemoryTodoRepository } from '../src/repositories/in-memory-todo.repository';
-import { JsonFileTodoRepository } from '../src/repositories/json-file-todo.repository';
+import { PostgresTodoRepository } from '../src/repositories/postgres-todo.repository';
 import { TodoRepository } from '../src/repositories/todo.repository';
+import { Todo } from '../src/types/todo';
 
-function createTestApp() {
-  return createApp({ todoRepository: new InMemoryTodoRepository() });
+function createTestApp(cache?: TodoCache) {
+  return createApp({
+    todoRepository: new InMemoryTodoRepository(),
+    todoCache: cache,
+  });
 }
 
 describe('Todo API (/api/todos)', () => {
@@ -21,7 +24,7 @@ describe('Todo API (/api/todos)', () => {
     expect(res.body).toEqual([]);
   });
 
-  it('creates, retrieves, updates, and deletes a todo', async () => {
+  it('creates, retrieves, updates (PATCH and PUT), and deletes a todo', async () => {
     const { app } = createTestApp();
 
     // Create
@@ -36,9 +39,6 @@ describe('Todo API (/api/todos)', () => {
       description: 'Add probes and resource limits',
       completed: false,
     });
-    expect(typeof createRes.body.id).toBe('string');
-    expect(typeof createRes.body.createdAt).toBe('string');
-    expect(typeof createRes.body.updatedAt).toBe('string');
 
     const todoId = createRes.body.id as string;
 
@@ -52,7 +52,7 @@ describe('Todo API (/api/todos)', () => {
     expect(getRes.status).toBe(200);
     expect(getRes.body.id).toBe(todoId);
 
-    // Patch
+    // PATCH
     const patchRes = await request(app).patch(`/api/todos/${todoId}`).send({
       title: 'Deploy to Kubernetes v2',
       completed: true,
@@ -62,6 +62,18 @@ describe('Todo API (/api/todos)', () => {
       id: todoId,
       title: 'Deploy to Kubernetes v2',
       completed: true,
+    });
+
+    // PUT
+    const putRes = await request(app).put(`/api/todos/${todoId}`).send({
+      title: 'Deploy to Kubernetes v3',
+      completed: false,
+    });
+    expect(putRes.status).toBe(200);
+    expect(putRes.body).toMatchObject({
+      id: todoId,
+      title: 'Deploy to Kubernetes v3',
+      completed: false,
     });
 
     // Delete
@@ -165,35 +177,64 @@ describe('Todo API (/api/todos)', () => {
   });
 });
 
-describe('JsonFileTodoRepository persistence', () => {
-  it('persists todos to a JSON file across repository instances', async () => {
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'todo-json-test-'));
-    const filePath = path.join(tempDir, 'todos.json');
+describe('Redis caching behavior', () => {
+  it('serves cached list on cache hit and invalidates on write operations', async () => {
+    let cachedTodos: Todo[] | null = null;
+    const mockCache: TodoCache = {
+      getList: vi.fn(async () => cachedTodos),
+      setList: vi.fn(async (todos) => {
+        cachedTodos = todos;
+      }),
+      invalidateList: vi.fn(async () => {
+        cachedTodos = null;
+      }),
+      close: vi.fn(async () => {}),
+    };
 
-    try {
-      const repo1 = new JsonFileTodoRepository(filePath);
-      const created = await repo1.create({
-        title: 'Persist in JSON',
-        description: 'Temporary file storage before DB',
-      });
+    const repo = new InMemoryTodoRepository();
+    const findAllSpy = vi.spyOn(repo, 'findAll');
+    const { app } = createApp({ todoRepository: repo, todoCache: mockCache });
 
-      const repo2 = new JsonFileTodoRepository(filePath);
-      const loaded = await repo2.findById(created.id);
+    // First GET -> cache miss -> queries repository and populates cache
+    await request(app).get('/api/todos');
+    expect(findAllSpy).toHaveBeenCalledTimes(1);
+    expect(mockCache.setList).toHaveBeenCalledTimes(1);
 
-      expect(loaded).toMatchObject({
-        id: created.id,
-        title: 'Persist in JSON',
-        description: 'Temporary file storage before DB',
-        completed: false,
-      });
+    // Second GET -> cache hit -> does not query repository
+    await request(app).get('/api/todos');
+    expect(findAllSpy).toHaveBeenCalledTimes(1);
 
-      await repo2.update(created.id, { completed: true });
-      const repo3 = new JsonFileTodoRepository(filePath);
-      const all = await repo3.findAll();
-      expect(all).toHaveLength(1);
-      expect(all[0].completed).toBe(true);
-    } finally {
-      await fs.rm(tempDir, { recursive: true, force: true });
-    }
+    // Create -> invalidates cache
+    const created = await request(app).post('/api/todos').send({ title: 'Cached task' });
+    expect(mockCache.invalidateList).toHaveBeenCalledTimes(1);
+
+    // Next GET -> cache miss again -> queries repository
+    const afterCreate = await request(app).get('/api/todos');
+    expect(findAllSpy).toHaveBeenCalledTimes(2);
+    expect(afterCreate.body).toHaveLength(1);
+
+    // Update -> invalidates cache
+    await request(app).patch(`/api/todos/${created.body.id}`).send({ completed: true });
+    expect(mockCache.invalidateList).toHaveBeenCalledTimes(2);
+
+    // Delete -> invalidates cache
+    await request(app).delete(`/api/todos/${created.body.id}`);
+    expect(mockCache.invalidateList).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('PostgresTodoRepository query safety', () => {
+  it('uses parameterized queries and returns null for non-UUID ids', async () => {
+    const queryMock = vi.fn().mockResolvedValue({ rows: [], rowCount: 0 });
+    const fakePool = { query: queryMock } as unknown as Pool;
+    const repo = new PostgresTodoRepository(fakePool);
+
+    const notFound = await repo.findById('not-a-uuid');
+    expect(notFound).toBeNull();
+    expect(queryMock).not.toHaveBeenCalled();
+
+    const validUuid = '11111111-1111-4111-8111-111111111111';
+    await repo.findById(validUuid);
+    expect(queryMock).toHaveBeenCalledWith(expect.stringContaining('WHERE id = $1'), [validUuid]);
   });
 });

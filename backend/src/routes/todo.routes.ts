@@ -12,6 +12,7 @@ export function createTodoRouter(controller: TodoController): Router {
   router.get('/', controller.list);
   router.post('/', validateBody(createTodoSchema), controller.create);
   router.get('/:id', controller.getById);
+  router.put('/:id', validateBody(updateTodoSchema), controller.update);
   router.patch('/:id', validateBody(updateTodoSchema), controller.update);
   router.delete('/:id', controller.remove);
 

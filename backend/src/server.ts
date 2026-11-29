@@ -1,12 +1,23 @@
 import { createApp } from './app';
+import { RedisTodoCache } from './cache/todo-cache';
 import { env } from './config/env';
+import { runMigrations } from './db/migrations';
+import { createPgPool } from './db/pool';
+import { PostgresTodoRepository } from './repositories/postgres-todo.repository';
 import { logger } from './utils/logger';
 
-const { app, healthService } = createApp({ markStarted: false });
+const pgPool = createPgPool();
+const todoRepository = new PostgresTodoRepository(pgPool);
+const todoCache = new RedisTodoCache();
+
+const { app, healthService } = createApp({
+  todoRepository,
+  todoCache,
+  markStarted: false,
+});
 
 const server = app.listen(env.PORT, () => {
-  healthService.markStarted();
-  logger.info('Backend server started', {
+  logger.info('HTTP server listening', {
     port: env.PORT,
     nodeEnv: env.NODE_ENV,
     logLevel: env.LOG_LEVEL,
@@ -14,6 +25,32 @@ const server = app.listen(env.PORT, () => {
 });
 
 let isShuttingDown = false;
+
+async function initializeDependencies(): Promise<void> {
+  const retryDelayMs = 3000;
+
+  while (!isShuttingDown) {
+    try {
+      await runMigrations(pgPool);
+      await todoCache.connect();
+      healthService.markStarted();
+      logger.info('Backend dependencies initialized and ready', {
+        pgHost: env.PGHOST,
+        pgDatabase: env.PGDATABASE,
+        redisHost: env.REDIS_HOST,
+      });
+      return;
+    } catch (err) {
+      logger.error('Failed to initialize PostgreSQL; retrying', {
+        error: err instanceof Error ? err.message : String(err),
+        retryDelayMs,
+      });
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    }
+  }
+}
+
+void initializeDependencies();
 
 function shutdown(signal: NodeJS.Signals): void {
   if (isShuttingDown) {
@@ -26,7 +63,7 @@ function shutdown(signal: NodeJS.Signals): void {
     timeoutMs: env.SHUTDOWN_TIMEOUT_MS,
   });
 
-  // Immediately fail readiness probes so orchestrators stop routing new traffic
+  // Immediately fail readiness probes so Kubernetes stops routing new traffic
   healthService.markShuttingDown();
 
   const forceExitTimer = setTimeout(() => {
@@ -38,15 +75,25 @@ function shutdown(signal: NodeJS.Signals): void {
 
   forceExitTimer.unref();
 
-  server.close((err) => {
-    clearTimeout(forceExitTimer);
+  server.close(async (err) => {
     if (err) {
       logger.error('Error while closing HTTP server', { error: err.message });
+    }
+
+    try {
+      await todoCache.close();
+      await pgPool.end();
+      logger.info('Database pool and Redis cache closed cleanly, exiting');
+    } catch (cleanupErr) {
+      logger.error('Error closing backend dependencies', {
+        error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+      });
+      clearTimeout(forceExitTimer);
       process.exit(1);
     }
 
-    logger.info('HTTP server closed cleanly, exiting');
-    process.exit(0);
+    clearTimeout(forceExitTimer);
+    process.exit(err ? 1 : 0);
   });
 }
 
