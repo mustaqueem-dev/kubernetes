@@ -49,6 +49,14 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     return undefined as T;
   }
 
+  const contentType = response.headers.get('content-type') ?? '';
+  if (!contentType.includes('application/json')) {
+    throw new ApiClientError(
+      'Received an unexpected non-JSON response from the server. Ensure the backend API URL/proxy is configured.',
+      response.status
+    );
+  }
+
   return (await response.json()) as T;
 }
 

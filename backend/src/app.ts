@@ -6,7 +6,7 @@ import { TodoController } from './controllers/todo.controller';
 import { errorHandler } from './middleware/error-handler';
 import { notFoundHandler } from './middleware/not-found';
 import { requestLogger } from './middleware/request-logger';
-import { InMemoryTodoRepository } from './repositories/in-memory-todo.repository';
+import { JsonFileTodoRepository } from './repositories/json-file-todo.repository';
 import { TodoRepository } from './repositories/todo.repository';
 import { createHealthRouter } from './routes/health.routes';
 import { createTodoRouter } from './routes/todo.routes';
@@ -27,7 +27,8 @@ export interface AppContext {
 
 export function createApp(deps: AppDependencies = {}): AppContext {
   const app = express();
-  const todoRepository = deps.todoRepository ?? new InMemoryTodoRepository();
+  const todoRepository =
+    deps.todoRepository ?? new JsonFileTodoRepository(env.DATA_FILE_PATH);
   const healthService = deps.healthService ?? new HealthService();
 
   // Register repository readiness check so future database health integrates seamlessly

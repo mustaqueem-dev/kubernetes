@@ -17,6 +17,10 @@ npm-debug.log*
 # Coverage & test artifacts
 coverage/
 
+# Local JSON data storage
+data/
+backend/data/
+
 # OS & editor files
 .DS_Store
 Thumbs.db
