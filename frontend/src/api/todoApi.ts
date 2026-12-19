@@ -69,7 +69,7 @@ export const todoApi = {
     }),
   update: (id: string, payload: UpdateTodoPayload): Promise<Todo> =>
     request<Todo>(`/api/todos/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
+      method: 'PUT',
       body: JSON.stringify(payload),
     }),
   remove: (id: string): Promise<void> =>

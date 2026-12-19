@@ -1,0 +1,75 @@
+
+services:
+  todo-frontend:
+    image: todo-frontend:dev
+    container_name: todo-frontend
+    ports:
+      - "8089:8080"
+    depends_on:
+      - todo-backend
+    restart: unless-stopped
+
+  todo-backend:
+    image: todo-backend:dev
+    container_name: todo-backend
+    env_file:
+      - .env
+    environment:
+      PGHOST: todo-postgres
+      PGPORT: 5432
+      PGDATABASE: todos
+      PGUSER: postgres
+      REDIS_HOST: todo-redis
+      REDIS_PORT: 6379
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      todo-postgres:
+        condition: service_healthy
+      todo-redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  todo-postgres:
+    image: postgres:17-alpine
+    container_name: todo-postgres
+    environment:
+      POSTGRES_DB: todos
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PGPASSWORD:?Set PGPASSWORD in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d todos"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  todo-redis:
+    image: redis:7-alpine
+    container_name: todo-redis
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - ${REDIS_PASSWORD}
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'redis-cli -a "$${REDIS_PASSWORD}" ping | grep -q PONG'
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  redis-data:

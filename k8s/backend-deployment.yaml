@@ -40,6 +40,8 @@ spec:
           envFrom:
             - configMapRef:
                 name: todo-backend-config
+            - secretRef:
+                name: todo-app-secrets
             
 
           resources:
@@ -52,7 +54,7 @@ spec:
 
           securityContext:
             allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
+            readOnlyRootFilesystem: false
             capabilities:
               drop:
                 - ALL

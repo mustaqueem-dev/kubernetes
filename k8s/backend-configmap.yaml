@@ -1,11 +1,24 @@
+
 apiVersion: v1
 kind: ConfigMap
-
 metadata:
   name: todo-backend-config
   namespace: todo-platform
-
 data:
   NODE_ENV: "production"
   PORT: "3000"
   LOG_LEVEL: "info"
+  SHUTDOWN_TIMEOUT_MS: "10000"
+
+  PGHOST: "todo-postgres"
+  PGPORT: "5432"
+  PGDATABASE: "todos"
+  PGUSER: "postgres"
+  PG_POOL_MAX: "10"
+  PG_IDLE_TIMEOUT_MS: "30000"
+  PG_CONNECTION_TIMEOUT_MS: "5000"
+
+  REDIS_HOST: "todo-redis"
+  REDIS_PORT: "6379"
+  REDIS_CACHE_TTL_SECONDS: "60"
+
